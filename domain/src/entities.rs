@@ -1,0 +1,12 @@
+pub mod ad_agent_request;
+pub mod coordinates;
+pub mod email;
+pub mod event;
+pub mod identifiers;
+pub mod location;
+pub mod organizer;
+pub mod phone;
+pub mod role_request;
+pub mod subscription;
+pub mod tg_account;
+pub mod user;

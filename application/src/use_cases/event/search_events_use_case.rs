@@ -1,0 +1,76 @@
+use crate::{logging::logger::Logger, use_cases::interfaces::AbstractUseCase};
+use async_trait::async_trait;
+use domain::{
+    entities::{
+        event::{Event, EventFilter},
+        identifiers::Identifier,
+    },
+    errors::{ApiError, ErrorHandlingUtils},
+    repositories::event_repository::EventRepository,
+};
+use std::marker::PhantomData;
+use uuid::Uuid;
+
+pub struct SearchEventsUseCase<'a, 'b, ID, R, L>
+where
+    ID: Identifier,
+    R: EventRepository<ID>,
+    L: Logger,
+{
+    event_repository: &'a R,
+    logger: &'b L,
+    id: PhantomData<ID>,
+}
+
+impl<'a, 'b, ID, R, L> SearchEventsUseCase<'a, 'b, ID, R, L>
+where
+    ID: Identifier,
+    R: EventRepository<ID>,
+    L: Logger,
+{
+    pub fn new(event_repository: &'a R, logger: &'b L) -> Self {
+        SearchEventsUseCase {
+            event_repository,
+            logger,
+            id: PhantomData,
+        }
+    }
+}
+
+#[async_trait]
+impl<'a, 'b, ID, R, L> AbstractUseCase<(f64, EventFilter<ID>), Vec<Event<ID>>>
+    for SearchEventsUseCase<'a, 'b, ID, R, L>
+where
+    ID: Identifier,
+    R: EventRepository<ID>,
+    L: Logger,
+{
+    async fn execute(
+        &self,
+        request_id: Uuid,
+        (max_radius_km, filter): (f64, EventFilter<ID>),
+    ) -> Result<Vec<Event<ID>>, ApiError> {
+        self.logger.info(
+            request_id,
+            &format!("Events search request with filter: {:?}", filter),
+        );
+        let result_events = self
+            .event_repository
+            .search_events(max_radius_km, &filter)
+            .await;
+        match result_events {
+            Ok(events) => {
+                self.logger.info(
+                    request_id,
+                    &format!("Successful search of events: {}", events.len()),
+                );
+                Ok(events)
+            }
+            Err(e) => {
+                let err_msg = format!("Failed to search events: {}", e);
+                self.logger.warn(request_id, &err_msg);
+                Err(ErrorHandlingUtils::application_error(&err_msg, Some(e)))
+            }
+        }
+    }
+}

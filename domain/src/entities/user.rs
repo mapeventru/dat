@@ -1,0 +1,247 @@
+use super::identifiers::{Identifier, UserID};
+use crate::dto::commands::user::UserCreationData;
+use crate::entities::email::Email;
+use crate::entities::phone::Phone;
+use crate::entities::tg_account::TgAccount;
+use crate::validators::user_name_validator::is_valid_name;
+use serde::{Serialize, Serializer};
+use std::fmt::{Debug, Display, Error, Formatter};
+
+#[derive(Clone, Debug, Copy, PartialEq, Eq, Serialize)]
+pub enum UserRole {
+    Default = 0,
+    Privileged = 1,
+    AdAgent = 2,
+}
+
+impl UserRole {
+    #[allow(dead_code)]
+    pub fn from_int(role_id: usize) -> Result<Self, UserRoleConversionError> {
+        match role_id {
+            0 => Ok(Self::Default),
+            1 => Ok(Self::Privileged),
+            2 => Ok(Self::AdAgent),
+            _ => Err(UserRoleConversionError::new(&format!(
+                "incorrect role_id: '{:}'",
+                role_id
+            ))),
+        }
+    }
+
+    pub fn to_int(&self) -> usize {
+        *self as usize
+    }
+}
+
+#[derive(Debug)]
+pub struct UserRoleConversionError {
+    error_message: String,
+}
+
+impl UserRoleConversionError {
+    pub fn new(error_message: &str) -> Self {
+        Self {
+            error_message: error_message.to_string(),
+        }
+    }
+}
+
+impl std::error::Error for UserRoleConversionError {}
+
+impl Display for UserRoleConversionError {
+    fn fmt(&self, f: &mut Formatter<'_>) -> Result<(), Error> {
+        let message = format!(
+            "A problem occurred while converting to UserRole instance: {}",
+            self.error_message
+        );
+        write!(f, "{}", message)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct FirstName(pub String);
+
+impl FirstName {
+    pub fn new(name: &str) -> Result<Self, FirstNameCreationError> {
+        if !is_valid_name(name) {
+            return Err(FirstNameCreationError::new(&format!(
+                "Incorrect first name: '{}'",
+                name
+            )));
+        }
+        Ok(Self { 0: name.to_owned() })
+    }
+}
+
+impl PartialEq<str> for FirstName {
+    fn eq(&self, other: &str) -> bool {
+        self.0 == other
+    }
+}
+
+#[derive(Debug)]
+pub struct FirstNameCreationError {
+    error_message: String,
+}
+
+impl FirstNameCreationError {
+    pub fn new(error_message: &str) -> Self {
+        Self {
+            error_message: error_message.to_string(),
+        }
+    }
+}
+
+impl std::error::Error for FirstNameCreationError {}
+
+impl Display for FirstNameCreationError {
+    fn fmt(&self, f: &mut Formatter<'_>) -> Result<(), Error> {
+        let message = format!(
+            "A problem occurred while creating FirstName instance: {}",
+            self.error_message
+        );
+        write!(f, "{}", message)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct LastName(pub String);
+
+impl LastName {
+    pub fn new(name: &str) -> Result<Self, LastNameCreationError> {
+        if !is_valid_name(name) {
+            return Err(LastNameCreationError::new(&format!(
+                "Incorrect last name: '{}'",
+                name
+            )));
+        }
+        Ok(Self { 0: name.to_owned() })
+    }
+}
+
+impl PartialEq<str> for LastName {
+    fn eq(&self, other: &str) -> bool {
+        self.0 == other
+    }
+}
+
+#[derive(Debug)]
+pub struct LastNameCreationError {
+    error_message: String,
+}
+
+impl LastNameCreationError {
+    pub fn new(error_message: &str) -> Self {
+        Self {
+            error_message: error_message.to_string(),
+        }
+    }
+}
+
+impl std::error::Error for LastNameCreationError {}
+
+impl Display for LastNameCreationError {
+    fn fmt(&self, f: &mut Formatter<'_>) -> Result<(), Error> {
+        let message = format!(
+            "A problem occurred while creating FirstName instance: {}",
+            self.error_message
+        );
+        write!(f, "{}", message)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct User<ID: Identifier> {
+    id: UserID<ID>,
+    #[serde(serialize_with = "serialize_role_as_string")]
+    role: UserRole,
+    first_name: FirstName,
+    last_name: LastName,
+    email: Option<Email>,
+    phone: Option<Phone>,
+    tg_account: TgAccount,
+    rating: usize,
+}
+
+impl<ID: Identifier> User<ID> {
+    const DEFAULT_RATING: usize = 100;
+
+    // pub fn new(
+    //     id: UserID<ID>,
+    //     first_name: FirstName,
+    //     last_name: LastName,
+    //     email: Option<Email>,
+    //     phone: Option<Phone>,
+    //     tg_account: TgAccount,
+    // ) -> Self {
+    //     Self {
+    //         id,
+    //         role: UserRole::Default,
+    //         first_name,
+    //         last_name,
+    //         email,
+    //         phone,
+    //         tg_account,
+    //         rating: User::<ID>::DEFAULT_RATING,
+    //     }
+    // }
+    pub fn new(id: UserID<ID>, data: UserCreationData) -> Self {
+        Self {
+            id,
+            role: data.role,
+            first_name: data.first_name,
+            last_name: data.last_name,
+            email: data.email,
+            phone: data.phone,
+            tg_account: data.tg_account,
+            rating: User::<ID>::DEFAULT_RATING,
+        }
+    }
+    pub fn get_id(&self) -> &UserID<ID> {
+        &self.id
+    }
+    pub fn get_role(&self) -> UserRole {
+        self.role
+    }
+    pub fn set_role(&mut self, new_role: UserRole) {
+        self.role = new_role
+    }
+    pub fn get_first_name(&self) -> &FirstName {
+        &self.first_name
+    }
+    pub fn get_last_name(&self) -> &LastName {
+        &self.last_name
+    }
+    pub fn get_email(&self) -> Option<&Email> {
+        self.email.as_ref()
+    }
+    pub fn get_phone(&self) -> Option<&Phone> {
+        self.phone.as_ref()
+    }
+    pub fn get_tg_account(&self) -> &TgAccount {
+        &self.tg_account
+    }
+    pub fn get_rating(&self) -> usize {
+        self.rating
+    }
+    pub fn set_rating(&mut self, new_rating: usize) {
+        self.rating = new_rating
+    }
+}
+
+impl<ID: Identifier> Display for User<ID> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> Result<(), Error> {
+        write!(
+            f,
+            "user [{:?}] [{:?}] {} {} has tg_account {}",
+            self.id, self.role, self.first_name.0, self.last_name.0, self.tg_account.0
+        )
+    }
+}
+
+fn serialize_role_as_string<S>(role: &UserRole, serializer: S) -> Result<S::Ok, S::Error>
+where
+    S: Serializer,
+{
+    serializer.serialize_u64(role.to_int() as u64)
+}

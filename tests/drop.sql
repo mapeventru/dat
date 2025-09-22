@@ -1,0 +1,14 @@
+DROP TABLE IF EXISTS event_categories;
+DROP TABLE IF EXISTS notifications;
+DROP TABLE IF EXISTS category_subscriptions;
+DROP TABLE IF EXISTS categories;
+-- DROP TABLE IF EXISTS event_subscriptions;
+DROP TABLE IF EXISTS events;
+DROP TABLE IF EXISTS location_subscriptions;
+DROP TABLE IF EXISTS locations;
+DROP TABLE IF EXISTS organizer_subscriptions;
+DROP TABLE IF EXISTS organizers;
+DROP TABLE IF EXISTS ad_agent_requests;
+DROP TABLE IF EXISTS users;
+DROP TABLE IF EXISTS roles;
+DROP TABLE IF EXISTS event_statuses;

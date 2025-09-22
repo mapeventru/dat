@@ -1,0 +1,38 @@
+[workspace]
+resolver = "2"
+members = [
+    "domain",
+    "application",
+    "infrastructure",
+    "tests",
+    "tech_ui",
+    "server",
+    "tg_bot",
+]
+
+[workspace.dependencies]
+chrono = { version = "0.4.40", features = ["serde"] }
+serde = { version = "1.0.219", features = ["derive"] }
+serde_json = "1.0"
+regex = "1.11.1"
+lazy_static = "1.5.0"
+async-trait = "0.1.88"
+futures = "0.3.31"
+sea-orm = { version = "1.1.8", features = [
+    "sqlx-sqlite",
+    "sqlx-postgres",
+    "runtime-tokio-rustls",
+    "macros",
+] }
+tokio = { version = "1.0", features = ["full"] }
+tokio-test = "0.4"
+log = "0.4.27"
+uuid = { version = "1.16.0", features = ["v4"] }
+anyhow = "1.0.98"
+dotenv = "0.15.0"
+pretty_env_logger = "0.5.0"
+wither = "0.9.0"
+bson = "2.15.0"
+# mockall = { path = "/home/noojee/mockall/mockall-master/mockall" }
+# moq = "0.5.1"
+mockall = "0.13.1"

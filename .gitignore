@@ -1,0 +1,13 @@
+/target/
+Cargo.lock
+old
+.vscode
+load_testing
+data_30
+.env
+tg_bot
+frontend/node_modules/
+frontend/package-lock.json
+*.js
+allure-report/
+test_db

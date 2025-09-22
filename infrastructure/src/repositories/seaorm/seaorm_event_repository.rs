@@ -1,0 +1,477 @@
+use crate::repositories::seaorm::entity::event_categories;
+use crate::repositories::seaorm::entity::event_categories::ActiveModel as EventCategoryActiveModel;
+use crate::repositories::seaorm::entity::event_categories::Entity as EventCategories;
+use crate::repositories::seaorm::entity::events;
+use crate::repositories::seaorm::entity::events::ActiveModel as EventActiveModel;
+use crate::repositories::seaorm::entity::events::Entity as Events;
+use crate::repositories::seaorm::entity::locations;
+use async_trait::async_trait;
+use chrono::Utc;
+use domain::entities::coordinates::Coordinates;
+use domain::entities::coordinates::Latitude;
+use domain::entities::coordinates::Longitude;
+use domain::entities::event::CoordinateFilter;
+use domain::entities::identifiers::{CategoryID, EventID, LocationID, OrganizerID, UserID};
+use domain::errors::ErrorHandlingUtils;
+use domain::repositories::event_repository::EventRepository;
+use domain::repositories::location_repository::LocationRepository;
+use log::trace;
+use sea_orm::prelude::*;
+use sea_orm::ActiveValue::Set;
+use sea_orm::DbBackend;
+use sea_orm::QuerySelect;
+use sea_orm::Statement;
+use sea_orm::TransactionTrait;
+use sea_orm::{Condition, QueryFilter};
+use sea_orm::{DatabaseConnection, EntityTrait};
+use std::collections::HashSet;
+use std::error::Error;
+
+mod specification {
+    use domain::entities::event::{Event, EventFilter};
+    pub type SpecEvent = Event<i32>;
+    pub type SpecEventFilter = EventFilter<i32>;
+    use domain::dto::commands::event::EventCreationData;
+    pub type SpecEventCreationData = EventCreationData<i32>;
+}
+
+use specification::SpecEvent as Event;
+use specification::SpecEventCreationData as EventCreationData;
+use specification::SpecEventFilter as EventFilter;
+
+#[derive(Debug, Clone)]
+pub struct SeaormEventRepository {
+    db: DatabaseConnection,
+}
+
+impl SeaormEventRepository {
+    pub fn new(db: DatabaseConnection) -> Self {
+        Self { db }
+    }
+
+    #[allow(dead_code)]
+    pub async fn check_if_near_location(
+        coordinate_filter: &CoordinateFilter,
+        location_repository: &impl LocationRepository<i32>,
+        current_location_id: LocationID<i32>,
+    ) -> bool {
+        match location_repository.find_by_id(current_location_id).await {
+            Ok(found_result) => match found_result {
+                Some(location) => {
+                    let target_coordinates = &coordinate_filter.target_coordinates;
+                    let distance_km = coordinate_filter.distance_km;
+                    let event_coordinates = location.get_coordinates();
+                    trace!("user coordinates: {:?}", target_coordinates);
+                    trace!("event coordinates: {:?}", event_coordinates);
+                    trace!("distance_km: {:?}", distance_km);
+                    let res = event_coordinates.in_distance(target_coordinates, distance_km);
+                    trace!("check_if_near: {:?}", res);
+                    res
+                }
+                None => false,
+            },
+            Err(_) => false,
+        }
+    }
+}
+
+#[async_trait]
+impl EventRepository<i32> for SeaormEventRepository {
+    async fn find_by_id(&self, id: EventID<i32>) -> Result<Option<Event>, Box<dyn Error>> {
+        let find_result: Option<events::Model> = Events::find_by_id(*id.inner())
+            .column_as(Expr::cust("location::text"), "location")
+            .one(&self.db)
+            .await?;
+        if let Some(db_event) = find_result {
+            let categories = EventCategories::find()
+                .filter(Condition::all().add(event_categories::Column::EventId.eq(*id.inner())))
+                .all(&self.db)
+                .await?;
+            let category_ids = categories
+                .iter()
+                .map(|c| CategoryID::new(c.category_id))
+                .collect::<HashSet<CategoryID<i32>>>();
+            let latitude = Latitude::new(db_event.latitude)?;
+            let longitude = Longitude::new(db_event.longitude)?;
+            let coordinates = Coordinates::new(latitude, longitude);
+            let data = EventCreationData::new(
+                db_event.title,
+                db_event.description,
+                UserID::<i32>::new(db_event.user_id),
+                LocationID::<i32>::new(db_event.location_id),
+                OrganizerID::<i32>::new(db_event.organizer_id),
+                category_ids,
+                coordinates,
+                db_event.start_datetime.to_utc(),
+                db_event.end_datetime.to_utc(),
+                db_event.image_path,
+            )?;
+            let event = Event::new(EventID::<i32>::new(db_event.id), data);
+            return Ok(Some(event));
+        }
+        Ok(None)
+    }
+
+    async fn find_all(&self) -> Result<Vec<Event>, Box<dyn Error>> {
+        let db_events: Vec<events::Model> = Events::find()
+            .column_as(Expr::cust("location::text"), "location")
+            .all(&self.db)
+            .await?;
+        let mut events = Vec::<Event>::new();
+        for db_event in db_events {
+            let categories = EventCategories::find()
+                .filter(Condition::all().add(event_categories::Column::EventId.eq(db_event.id)))
+                .all(&self.db)
+                .await?;
+            let category_ids = categories
+                .iter()
+                .map(|c| CategoryID::new(c.category_id))
+                .collect::<HashSet<CategoryID<i32>>>();
+            let latitude = Latitude::new(db_event.latitude)?;
+            let longitude = Longitude::new(db_event.longitude)?;
+            let coordinates = Coordinates::new(latitude, longitude);
+            let data = EventCreationData::new(
+                db_event.title,
+                db_event.description,
+                UserID::<i32>::new(db_event.user_id),
+                LocationID::<i32>::new(db_event.location_id),
+                OrganizerID::<i32>::new(db_event.organizer_id),
+                category_ids,
+                coordinates,
+                db_event.start_datetime.to_utc(),
+                db_event.end_datetime.to_utc(),
+                db_event.image_path,
+            )?;
+            let event = Event::new(EventID::<i32>::new(db_event.id), data);
+            events.push(event);
+        }
+        return Ok(events);
+    }
+
+    async fn create(
+        &self,
+        event_creation_data: EventCreationData,
+    ) -> Result<EventID<i32>, Box<dyn Error>> {
+        let stmt = Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            r#"
+            INSERT INTO events (location_id, organizer_id, user_id, status_id, latitude, longitude, title, description, start_datetime, end_datetime, image_path)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+            RETURNING id
+            "#,
+            vec![
+                (*event_creation_data.location_id.inner()).into(),
+                (*event_creation_data.organizer_id.inner()).into(),
+                (*event_creation_data.user_id.inner()).into(),
+                event_creation_data.status.to_int().into(),
+                event_creation_data.coordinates.get_latitude().0.into(),
+                event_creation_data.coordinates.get_longitude().0.into(),
+                event_creation_data.title.into(),
+                event_creation_data.description.into(),
+                event_creation_data.start_datetime.fixed_offset().into(),
+                event_creation_data.end_datetime.fixed_offset().into(),
+                event_creation_data.image_path.into(),
+            ],
+        );
+
+        let transaction = self.db.begin().await?;
+        let creation_result = transaction.query_one(stmt).await?;
+        match creation_result {
+            Some(result) => {
+                let created_event_id = result.try_get_by_index::<i32>(0)?;
+
+                for category_id in event_creation_data.category_ids.iter() {
+                    let event_category_active_model = EventCategoryActiveModel {
+                        event_id: Set(created_event_id),
+                        category_id: Set(*category_id.inner()),
+                        ..Default::default()
+                    };
+                    event_category_active_model.insert(&transaction).await?;
+                }
+                transaction.commit().await?;
+                Ok(created_event_id.into())
+            }
+            None => Err(Box::new(ErrorHandlingUtils::application_error(
+                "event creation error",
+                None,
+            ))),
+        }
+    }
+
+    async fn update<'a>(&self, event: &'a Event) -> Result<EventID<i32>, Box<dyn Error>> {
+        let transaction = self.db.begin().await?;
+        let new_event_active_model = EventActiveModel {
+            id: Set(*event.get_id().inner()),
+            location_id: Set(*event.get_location_id().inner()),
+            organizer_id: Set(*event.get_organizer_id().inner()),
+            user_id: Set(*event.get_user_id().inner()),
+            status_id: Set(event.get_status().to_int()),
+            latitude: Set(event.get_coordinates().get_latitude().0),
+            longitude: Set(event.get_coordinates().get_longitude().0),
+            title: Set(event.get_title().to_owned()),
+            description: Set(event.get_description().to_owned()),
+            start_datetime: Set(event.get_start_datetime().fixed_offset()),
+            end_datetime: Set(event.get_end_datetime().fixed_offset()),
+            image_path: Set(event.get_image_path().to_owned()),
+            ..Default::default()
+        };
+        let updated_event = new_event_active_model.update(&transaction).await?;
+        EventCategories::delete_many()
+            .filter(event_categories::Column::EventId.eq(updated_event.id))
+            .exec(&transaction)
+            .await?;
+        let new_db_event_categories = event
+            .get_category_ids()
+            .iter()
+            .map(|category_id| EventCategoryActiveModel {
+                event_id: Set(updated_event.id),
+                category_id: Set(*category_id.inner()),
+                ..Default::default()
+            })
+            .collect::<Vec<_>>();
+        EventCategories::insert_many(new_db_event_categories)
+            .exec(&transaction)
+            .await?;
+        transaction.commit().await?;
+        Ok(updated_event.id.into())
+    }
+
+    async fn delete(&self, event_id: EventID<i32>) -> Result<EventID<i32>, Box<dyn Error>> {
+        let transaction = self.db.begin().await?;
+        EventCategories::delete_many()
+            .filter(event_categories::Column::EventId.eq(*event_id.inner()))
+            .exec(&transaction)
+            .await?;
+        Events::delete_by_id(*event_id.inner())
+            .exec(&transaction)
+            .await?;
+        transaction.commit().await?;
+        Ok(event_id)
+    }
+
+    async fn find_by_location_id(
+        &self,
+        location_id: LocationID<i32>,
+    ) -> Result<Vec<Event>, Box<dyn Error>> {
+        let db_events: Vec<events::Model> = Events::find()
+            .column_as(Expr::cust("location::text"), "location")
+            .filter(events::Column::LocationId.eq(*location_id.inner()))
+            .all(&self.db)
+            .await?;
+        let mut events = Vec::<Event>::new();
+        for db_event in db_events {
+            let categories = EventCategories::find()
+                .filter(event_categories::Column::EventId.eq(db_event.id))
+                .all(&self.db)
+                .await?;
+            let category_ids = categories
+                .iter()
+                .map(|c| CategoryID::new(c.category_id))
+                .collect::<HashSet<CategoryID<i32>>>();
+            let latitude = Latitude::new(db_event.latitude)?;
+            let longitude = Longitude::new(db_event.longitude)?;
+            let coordinates = Coordinates::new(latitude, longitude);
+            let data = EventCreationData::new(
+                db_event.title,
+                db_event.description,
+                UserID::<i32>::new(db_event.user_id),
+                LocationID::<i32>::new(db_event.location_id),
+                OrganizerID::<i32>::new(db_event.organizer_id),
+                category_ids,
+                coordinates,
+                db_event.start_datetime.to_utc(),
+                db_event.end_datetime.to_utc(),
+                db_event.image_path,
+            )?;
+            let event = Event::new(EventID::<i32>::new(db_event.id), data);
+            events.push(event);
+        }
+        return Ok(events);
+    }
+
+    async fn find_by_organizer_id(
+        &self,
+        organizer_id: OrganizerID<i32>,
+    ) -> Result<Vec<Event>, Box<dyn Error>> {
+        let db_events: Vec<events::Model> = Events::find()
+            .column_as(Expr::cust("location::text"), "location")
+            .filter(events::Column::OrganizerId.eq(*organizer_id.inner()))
+            .all(&self.db)
+            .await?;
+        let mut events = Vec::<Event>::new();
+        for db_event in db_events {
+            let categories = EventCategories::find()
+                .filter(event_categories::Column::EventId.eq(db_event.id))
+                .all(&self.db)
+                .await?;
+            let category_ids = categories
+                .iter()
+                .map(|c| CategoryID::new(c.category_id))
+                .collect::<HashSet<CategoryID<i32>>>();
+            let latitude = Latitude::new(db_event.latitude)?;
+            let longitude = Longitude::new(db_event.longitude)?;
+            let coordinates = Coordinates::new(latitude, longitude);
+            let data = EventCreationData::new(
+                db_event.title,
+                db_event.description,
+                UserID::<i32>::new(db_event.user_id),
+                LocationID::<i32>::new(db_event.location_id),
+                OrganizerID::<i32>::new(db_event.organizer_id),
+                category_ids,
+                coordinates,
+                db_event.start_datetime.to_utc(),
+                db_event.end_datetime.to_utc(),
+                db_event.image_path,
+            )?;
+            let event = Event::new(EventID::<i32>::new(db_event.id), data);
+            events.push(event);
+        }
+        return Ok(events);
+    }
+
+    async fn search_events<'a>(
+        &self,
+        max_radius_km: f64,
+        filter: &'a EventFilter,
+    ) -> Result<Vec<Event>, Box<dyn Error>> {
+        let mut condition = Condition::all();
+        condition = condition.add(events::Column::StatusId.eq(1));
+        if let Some(datetime_filter) = &filter.datetime_filter {
+            condition = condition
+                .add(events::Column::StartDatetime.lte(datetime_filter.start_datetime))
+                .add(events::Column::EndDatetime.gt(datetime_filter.end_datetime));
+        } else {
+            condition = condition
+                .add(events::Column::StartDatetime.lte(Utc::now()))
+                .add(events::Column::EndDatetime.gt(Utc::now()));
+        }
+        if let Some(category_filter) = &filter.category_filter {
+            condition = condition.add(
+                event_categories::Column::CategoryId
+                    .is_in(category_filter.category_ids.iter().map(|id| *id.inner())),
+            );
+        }
+        if let Some(location_filter) = &filter.location_filter {
+            condition = condition
+                .add(events::Column::LocationId.eq(*location_filter.target_location_id.inner()));
+        }
+        let max_distance_km = f64::min(max_radius_km, filter.coordinate_filter.distance_km);
+
+        let raw_sql = format!(
+            "ST_DWithin(location::geography, ST_MakePoint({}, {})::geography, {})",
+            filter
+                .coordinate_filter
+                .target_coordinates
+                .get_longitude()
+                .0,
+            filter.coordinate_filter.target_coordinates.get_latitude().0,
+            max_distance_km * 1000.0
+        );
+        condition = condition.add(Expr::cust(raw_sql));
+
+        let db_events: Vec<events::Model>;
+        if let Some(category_filter) = &filter.category_filter {
+            db_events = Events::find()
+                .column_as(Expr::cust("location::text"), "location")
+                .join(
+                    sea_orm::JoinType::InnerJoin,
+                    locations::Relation::Events.def().rev(),
+                )
+                .join(
+                    sea_orm::JoinType::InnerJoin,
+                    event_categories::Relation::Events.def().rev(),
+                )
+                .filter(condition)
+                .group_by(events::Column::Id)
+                .having(
+                    event_categories::Column::CategoryId
+                        .count()
+                        .eq(category_filter.category_ids.len() as i32),
+                )
+                .all(&self.db)
+                .await?;
+        } else {
+            db_events = Events::find()
+                .column_as(Expr::cust("location::text"), "location")
+                .join(
+                    sea_orm::JoinType::InnerJoin,
+                    locations::Relation::Events.def().rev(),
+                )
+                .filter(condition)
+                .all(&self.db)
+                .await?;
+        }
+
+        let mut events = vec![];
+        for db_event in db_events {
+            let categories = EventCategories::find()
+                .filter(Condition::all().add(event_categories::Column::EventId.eq(db_event.id)))
+                .all(&self.db)
+                .await?;
+            let category_ids = categories
+                .iter()
+                .map(|c| CategoryID::new(c.category_id))
+                .collect::<HashSet<CategoryID<i32>>>();
+            let latitude = Latitude::new(db_event.latitude)?;
+            let longitude = Longitude::new(db_event.longitude)?;
+            let coordinates = Coordinates::new(latitude, longitude);
+            let data = EventCreationData::new(
+                db_event.title,
+                db_event.description,
+                UserID::<i32>::new(db_event.user_id),
+                LocationID::<i32>::new(db_event.location_id),
+                OrganizerID::<i32>::new(db_event.organizer_id),
+                category_ids,
+                coordinates,
+                db_event.start_datetime.to_utc(),
+                db_event.end_datetime.to_utc(),
+                db_event.image_path,
+            )?;
+            let event = Event::new(EventID::<i32>::new(db_event.id), data);
+            events.push(event);
+        }
+        Ok(events)
+    }
+
+    async fn withdraw_event(&self, id: EventID<i32>) -> Result<EventID<i32>, Box<dyn Error>> {
+        let stmt = Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            r#"
+            UPDATE events
+            SET status_id = 0
+            WHERE id = $1
+            "#,
+            vec![(*id.inner()).into()],
+        );
+        // let new_event_active_model = EventActiveModel {
+        //     id: Set(*id.inner()),
+        //     status_id: Set(EventStatus::OnModeration.to_int()),
+        //     ..Default::default()
+        // };
+        // let updated_event = new_event_active_model.update(&self.db).await?;
+        // Ok(EventID::new(updated_event.id))
+        self.db.query_one(stmt).await?;
+        Ok(id)
+    }
+
+    async fn publish_event(&self, id: EventID<i32>) -> Result<EventID<i32>, Box<dyn Error>> {
+        let stmt = Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            r#"
+            UPDATE events
+            SET status_id = 1
+            WHERE id = $1
+            "#,
+            vec![(*id.inner()).into()],
+        );
+        // let new_event_active_model = EventActiveModel {
+        //     id: Set(*id.inner()),
+        //     status_id: Set(EventStatus::Published.to_int()),
+        //     ..Default::default()
+        // };
+        // let updated_event = new_event_active_model.update(&self.db).await?;
+        // Ok(EventID::new(updated_event.id))
+        self.db.query_one(stmt).await?;
+        Ok(id)
+    }
+}

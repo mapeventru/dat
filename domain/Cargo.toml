@@ -1,0 +1,16 @@
+[package]
+name = "domain"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+chrono.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+regex.workspace = true
+lazy_static.workspace = true
+async-trait.workspace = true
+wither.workspace = true
+haversine = "0.2.1"
+rand = "^0.9"
+mockall.workspace = true

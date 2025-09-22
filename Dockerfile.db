@@ -1,0 +1,19 @@
+FROM postgis/postgis:16-3.5-alpine
+
+ARG POSTGRES_USER
+ARG POSTGRES_PASSWORD
+ARG APP_DB_NAME
+ARG APP_DB_USER
+ARG APP_DB_PASSWORD
+
+ENV PGDATA=/var/lib/postgresql/data/pgdata \
+    POSTGRES_USER=${POSTGRES_USER} \
+    POSTGRES_PASSWORD=${POSTGRES_PASSWORD} \
+    POSTGRES_MULTIPLE_DATABASES=${APP_DB_NAME},postgres \
+    POSTGRES_MULTIPLE_USERS=${APP_DB_USER} \
+    POSTGRES_MULTIPLE_PASSWORDS=${APP_DB_PASSWORD}
+
+COPY ./test_db/init-scripts /docker-entrypoint-initdb.d
+COPY ./test_db/data /data
+
+# EXPOSE 5432

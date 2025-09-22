@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MapEvent</title>
+    <script src="https://api-maps.yandex.ru/2.1/?apikey=1a7390bc-502a-4df0-83d7-88eaede85700&lang=en_US"></script>
+    <link rel="icon" type="image/svg+xml" href="favicon.svg">
+    <link rel="stylesheet" href="styles.css">
+</head>
+
+<body>
+    <div id="map"></div>
+    <div class="map-center-marker"></div>
+    <div class="map-center-dot"></div>
+
+    <div id="loading" class="loading" style="display: none;">Loading events...</div>
+
+    <div class="menu-toggle" id="menuToggle">☰</div>
+
+    <div class="controls" id="controls">
+        <div class="controls-header">
+            <h3>Фильтры мероприятий</h3>
+        </div>
+        <div class="controls-content">
+            <div class="control-group">
+                <label for="categoryFilter">Категории:</label>
+                <select id="categoryFilter" multiple class="category-select"></select>
+            </div>
+            <div class="control-group">
+                <label for="radiusFilter">Радиус: <span id="radiusValue">10 км</span></label>
+                <input type="range" id="radiusFilter" min="1" max="50" value="10">
+            </div>
+            <div class="control-buttons">
+                <button id="refreshButton">Обновить события</button>
+                <button id="changeLocationButton">Изменить локацию</button>
+            </div>
+        </div>
+    </div>
+    <script type="module" src="main.js"></script>
+</body>
+
+</html>

@@ -1,0 +1,82 @@
+services:
+  db:
+    image: postgis/postgis:16-3.5-alpine
+    container_name: postgres16
+    hostname: "postgres"
+    shm_size: 1g
+    env_file:
+      - .env
+    environment:
+      PGDATA: /var/lib/postgresql/data/pgdata
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_MULTIPLE_DATABASES: ${APP_DB_NAME},postgres
+      POSTGRES_MULTIPLE_USERS: ${APP_DB_USER}
+      POSTGRES_MULTIPLE_PASSWORDS: ${APP_DB_PASSWORD}
+      PGPORT: 5432
+    ports:
+      - "5432:5432"
+    volumes:
+      - /root/testing_database/pgdata:/var/lib/postgresql/data/pgdata
+      - /root/testing_database/init-scripts:/docker-entrypoint-initdb.d
+      - /root/testing_database/data:/data
+      - ./migration/data:/migration_data
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U postgres -d postgres" ]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - mapevent-network
+
+
+  web-server:
+    image: mapevent-server:latest
+    build:
+      context: .
+      dockerfile: Dockerfile.mapevent-server
+      # args:
+      #   - BUILDKIT_INLINE_CACHE=1
+    ports:
+      - "3000:3000"
+    environment:
+      - DATABASE_URL=postgres://mapevent_user:mapevent_db_password12321@postgres:5432/mapevent_db
+      - CONFIG_PATH=/usr/src/app/config.json
+    env_file:
+      - .env
+    volumes:
+      - ./target:/usr/src/app/target
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - mapevent-network
+  
+
+  tg-bot:
+    image: tg-bot:latest
+    build:
+      context: .
+      dockerfile: Dockerfile.tg-bot
+      # args:
+      #   - BUILDKIT_INLINE_CACHE=1
+    ports:
+      - "8081:8081"
+    environment:
+      DATABASE_URL: postgres://mapevent_user:mapevent_db_password12321@postgres:5432/mapevent_db
+      TELOXIDE_TOKEN: ${TELOXIDE_TOKEN}
+    env_file:
+      - .env
+    volumes:
+      - ./target:/usr/src/app/target
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - mapevent-network
+
+networks:
+  mapevent-network:
+    driver: bridge
